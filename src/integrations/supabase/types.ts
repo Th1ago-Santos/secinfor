@@ -1173,6 +1173,15 @@ export type Database = {
         }
         Returns: Json
       }
+      admin_set_user_access: {
+        Args: {
+          p_role: Database["public"]["Enums"]["app_role"]
+          p_section_id: string
+          p_section_name: string
+          p_target_user_id: string
+        }
+        Returns: undefined
+      }
       assign_ticket_self: { Args: { p_ticket_id: string }; Returns: Json }
       audit_write: {
         Args: {

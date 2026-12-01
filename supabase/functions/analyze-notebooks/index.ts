@@ -1,46 +1,76 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-serve(async (req) => {
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { ...corsHeaders, "Content-Type": "application/json" },
+});
+
+interface HardwareSpec {
+  modelo: string;
+  processador: string;
+  geracao_processador: number;
+  velocidade_ghz: number;
+  ram_gb: number;
+  armazenamento: string;
+  classificacao: "Básico" | "Intermediário" | "Avançado";
+}
+
+Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Método não permitido." }, 405);
 
   try {
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !anonKey || !serviceRoleKey) return json({ error: "Serviço indisponível." }, 500);
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const supabase = createClient(supabaseUrl, supabaseKey);
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader) return json({ error: "Autenticação obrigatória." }, 401);
 
-    // Get all unique notebook models
-    const { data: notebooks, error } = await supabase
-      .from("notebooks")
-      .select("modelo");
+    const anonClient = createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+    const { data: { user }, error: authError } = await anonClient.auth.getUser();
+    if (authError || !user) return json({ error: "Autenticação obrigatória." }, 401);
 
-    if (error) throw error;
-    if (!notebooks || notebooks.length === 0) {
-      return new Response(JSON.stringify({ specs: [], averages: null }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    const { data: authorizedRoles, error: roleError } = await adminClient
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", user.id)
+      .in("role", ["admin", "operador"])
+      .limit(1);
+
+    if (roleError) return json({ error: "Não foi possível validar a permissão." }, 500);
+    if (!authorizedRoles || authorizedRoles.length === 0) {
+      return json({ error: "Acesso restrito a administradores e operadores." }, 403);
     }
 
-    // Count models
-    const modelCounts: Record<string, number> = {};
-    notebooks.forEach((n: any) => {
-      modelCounts[n.modelo] = (modelCounts[n.modelo] || 0) + 1;
-    });
+    const lovableApiKey = Deno.env.get("LOVABLE_API_KEY");
+    if (!lovableApiKey) return json({ error: "Serviço de análise indisponível." }, 500);
 
+    // Authorization is complete before reading equipment data or calling the AI gateway.
+    const { data: notebooks, error } = await adminClient.from("notebooks").select("modelo");
+    if (error) return json({ error: "Não foi possível consultar os equipamentos." }, 500);
+    if (!notebooks || notebooks.length === 0) return json({ specs: [], averages: null });
+
+    const modelCounts: Record<string, number> = {};
+    notebooks.forEach((notebook: { modelo: string }) => {
+      modelCounts[notebook.modelo] = (modelCounts[notebook.modelo] || 0) + 1;
+    });
     const uniqueModels = Object.keys(modelCounts);
 
     const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
+        Authorization: `Bearer ${lovableApiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -48,88 +78,68 @@ serve(async (req) => {
         messages: [
           {
             role: "system",
-            content: `You are a hardware specialist. Given a list of notebook/laptop model names, estimate the typical hardware specifications for each. Return ONLY the tool call with the data. Be realistic with estimates based on the model name. If you can't identify a model, make reasonable assumptions based on the brand and any model numbers present.`
+            content: "You are a hardware specialist. Given a list of notebook/laptop model names, estimate the typical hardware specifications for each. Return ONLY the tool call with the data. Be realistic with estimates based on the model name. If you can't identify a model, make reasonable assumptions based on the brand and any model numbers present.",
           },
           {
             role: "user",
-            content: `Estimate hardware specs for these notebook models: ${JSON.stringify(uniqueModels)}`
-          }
+            content: `Estimate hardware specs for these notebook models: ${JSON.stringify(uniqueModels)}`,
+          },
         ],
-        tools: [
-          {
-            type: "function",
-            function: {
-              name: "return_specs",
-              description: "Return estimated hardware specifications for each notebook model",
-              parameters: {
-                type: "object",
-                properties: {
-                  models: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      properties: {
-                        modelo: { type: "string", description: "The original model name" },
-                        processador: { type: "string", description: "Estimated processor (e.g. Intel Core i5-1135G7)" },
-                        geracao_processador: { type: "number", description: "Processor generation number (e.g. 11 for 11th gen Intel)" },
-                        velocidade_ghz: { type: "number", description: "Base clock speed in GHz" },
-                        ram_gb: { type: "number", description: "Typical RAM in GB" },
-                        armazenamento: { type: "string", description: "Typical storage (e.g. 256GB SSD)" },
-                        classificacao: { type: "string", enum: ["Básico", "Intermediário", "Avançado"], description: "Performance tier" }
-                      },
-                      required: ["modelo", "processador", "geracao_processador", "velocidade_ghz", "ram_gb", "armazenamento", "classificacao"],
-                      additionalProperties: false
-                    }
-                  }
+        tools: [{
+          type: "function",
+          function: {
+            name: "return_specs",
+            description: "Return estimated hardware specifications for each notebook model",
+            parameters: {
+              type: "object",
+              properties: {
+                models: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      modelo: { type: "string", description: "The original model name" },
+                      processador: { type: "string", description: "Estimated processor" },
+                      geracao_processador: { type: "number", description: "Processor generation number" },
+                      velocidade_ghz: { type: "number", description: "Base clock speed in GHz" },
+                      ram_gb: { type: "number", description: "Typical RAM in GB" },
+                      armazenamento: { type: "string", description: "Typical storage" },
+                      classificacao: { type: "string", enum: ["Básico", "Intermediário", "Avançado"] },
+                    },
+                    required: ["modelo", "processador", "geracao_processador", "velocidade_ghz", "ram_gb", "armazenamento", "classificacao"],
+                    additionalProperties: false,
+                  },
                 },
                 required: ["models"],
-                additionalProperties: false
-              }
-            }
-          }
-        ],
+                additionalProperties: false,
+              },
+            },
+          },
+        }],
         tool_choice: { type: "function", function: { name: "return_specs" } },
       }),
     });
 
-    if (!response.ok) {
-      if (response.status === 429) {
-        return new Response(JSON.stringify({ error: "Rate limit exceeded. Tente novamente em alguns minutos." }), {
-          status: 429,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      if (response.status === 402) {
-        return new Response(JSON.stringify({ error: "Créditos insuficientes." }), {
-          status: 402,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      const t = await response.text();
-      console.error("AI gateway error:", response.status, t);
-      throw new Error("AI gateway error");
-    }
+    if (response.status === 429) return json({ error: "Limite de requisições atingido. Tente novamente em alguns minutos." }, 429);
+    if (response.status === 402) return json({ error: "Créditos insuficientes." }, 402);
+    if (!response.ok) return json({ error: "Não foi possível concluir a análise." }, 502);
 
     const aiData = await response.json();
     const toolCall = aiData.choices?.[0]?.message?.tool_calls?.[0];
-    if (!toolCall) throw new Error("No tool call in AI response");
+    if (!toolCall) return json({ error: "Resposta de análise inválida." }, 502);
 
     const parsed = JSON.parse(toolCall.function.arguments);
-    const specs = parsed.models;
-
-    // Calculate weighted averages
+    const specs = Array.isArray(parsed.models) ? parsed.models : [];
     let totalRam = 0, totalSpeed = 0, totalGen = 0, totalCount = 0;
     const tierCounts: Record<string, number> = { "Básico": 0, "Intermediário": 0, "Avançado": 0 };
 
-    specs.forEach((s: any) => {
-      const count = modelCounts[s.modelo] || 1;
-      totalRam += s.ram_gb * count;
-      totalSpeed += s.velocidade_ghz * count;
-      totalGen += s.geracao_processador * count;
+    specs.forEach((spec: HardwareSpec) => {
+      const count = modelCounts[spec.modelo] || 1;
+      totalRam += Number(spec.ram_gb) * count;
+      totalSpeed += Number(spec.velocidade_ghz) * count;
+      totalGen += Number(spec.geracao_processador) * count;
       totalCount += count;
-      if (tierCounts[s.classificacao] !== undefined) {
-        tierCounts[s.classificacao] += count;
-      }
+      if (tierCounts[spec.classificacao] !== undefined) tierCounts[spec.classificacao] += count;
     });
 
     const averages = totalCount > 0 ? {
@@ -140,20 +150,11 @@ serve(async (req) => {
       por_classificacao: tierCounts,
     } : null;
 
-    // Add quantity to each spec
-    const specsWithCount = specs.map((s: any) => ({
-      ...s,
-      quantidade: modelCounts[s.modelo] || 1,
-    }));
-
-    return new Response(JSON.stringify({ specs: specsWithCount, averages }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    return json({
+      specs: specs.map((spec: HardwareSpec) => ({ ...spec, quantidade: modelCounts[spec.modelo] || 1 })),
+      averages,
     });
-  } catch (e) {
-    console.error("analyze-notebooks error:", e);
-    return new Response(JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+  } catch (_error) {
+    return json({ error: "Não foi possível concluir a análise." }, 500);
   }
 });

@@ -43,6 +43,13 @@
       "when": 1794307696683,
       "tag": "0005_scope_pm_alert_states_to_authorized_maintenance",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796143005106,
+      "tag": "0006_harden_ticket_storage_and_user_access",
+      "breakpoints": true
     }
   ]
 }
