@@ -1,10 +1,10 @@
-# Retomada da revisão de segurança
-- [ ] Auditar RLS, grants, RPCs, Edge Functions e Storage de Chamados, anexos, Manutenção Preventiva e alertas.
-- [ ] Confirmar falhas de acesso indevido sem ampliar permissões nem alterar a interface.
-- [ ] Aplicar somente correções compatíveis e aditivas necessárias.
-- [ ] Validar Admin, Operador, Chefe, Visualizador e visitante diretamente no backend e no QR público.
-- [ ] Rodar testes das regras alteradas, lint restrito, tipos e verificar a prévia.
-- [ ] Relatar falhas, correções, arquivos, testes e pendências; remover somente temporários criados nesta validação.
+# Fechamento do Bloco 7E
+- [ ] Usar o resultado do scan profundo já iniciado; corrigir apenas exposição interna confirmada que bloqueie o fechamento.
+- [x] Confirmar que Visualizador e visitante não acessam alertas internos de manutenção nem seus estados.
+- [x] Conferir na auditoria os eventos de leitura, leitura em massa e dispensa já registrados.
+- [x] Identificar com segurança e remover somente os seis registros temporários do Bloco 7E, preservando dados reais e auditoria.
+- [x] Confirmar que contador e Central não exibem mais os testes removidos.
 
-## Pendências anteriores preservadas
-- [ ] Localizar e remover apenas os seis registros temporários do Bloco 7E, se ainda existirem.
+## Fora do escopo desta continuação
+- Não alterar Prioridades ou Mapa de Seções para eliminar avisos.
+- Não iniciar correção do erro 502 da IA nem novos módulos.
