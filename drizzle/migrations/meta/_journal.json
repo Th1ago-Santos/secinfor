@@ -50,6 +50,13 @@
       "when": 1796143005106,
       "tag": "0006_harden_ticket_storage_and_user_access",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796302289339,
+      "tag": "0007_secure_priority_reorder",
+      "breakpoints": true
     }
   ]
 }

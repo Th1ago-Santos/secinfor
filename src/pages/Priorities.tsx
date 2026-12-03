@@ -48,7 +48,7 @@ const SortableItem = forwardRef<HTMLDivElement, {
   onMoveTop: () => void; onMoveBottom: () => void; onDeliver: () => void; total: number;
   canEdit: boolean;
 }>(function SortableItem({ item, index, onEdit, onDelete, onMoveTop, onMoveBottom, onDeliver, total, canEdit }, _ref) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled: !canEdit });
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -197,12 +197,16 @@ export default function Priorities() {
   const persistOrder = async (items: Priority[]) => {
     const ids = items.map(p => p.id);
     const orders = items.map((_, i) => i);
-    await supabase.rpc('batch_update_priority_order', { ids, orders });
+    const { error } = await supabase.rpc('batch_update_priority_order', { ids, orders });
+    if (error) {
+      toast({ title: 'Não foi possível salvar a ordem', description: 'Você não tem permissão para reordenar.', variant: 'destructive' });
+      queryClient.invalidateQueries({ queryKey: ['priorities'] });
+    }
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event;
-    if (!over || active.id === over.id) return;
+    if (!canEdit || !over || active.id === over.id) return;
     const oldIndex = activePriorities.findIndex(p => p.id === active.id);
     const newIndex = activePriorities.findIndex(p => p.id === over.id);
     const reordered = arrayMove(activePriorities, oldIndex, newIndex).map((p, i) => ({ ...p, ordem: i }));
@@ -211,6 +215,7 @@ export default function Priorities() {
   };
 
   const moveToPosition = async (id: string, position: 'top' | 'bottom') => {
+    if (!canEdit) return;
     const idx = activePriorities.findIndex(p => p.id === id);
     if (idx < 0) return;
     const target = position === 'top' ? 0 : activePriorities.length - 1;
