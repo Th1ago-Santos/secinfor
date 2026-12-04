@@ -16,6 +16,7 @@ import {
   ImageOff,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import { useAuth } from '@/hooks/useAuth';
 
 function PublicNotebookPhoto({ patrimonio, fallback, className, alt }: { patrimonio: string; fallback: React.ReactNode; className?: string; alt?: string }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -24,7 +25,7 @@ function PublicNotebookPhoto({ patrimonio, fallback, className, alt }: { patrimo
     let cancelled = false;
     supabase.functions.invoke('public-notebook-photo', { body: { patrimonio } }).then(({ data }) => {
       if (cancelled) return;
-      setUrl((data as any)?.url ?? null);
+      setUrl((data as { url?: string | null } | null)?.url ?? null);
       setReady(true);
     }).catch(() => { if (!cancelled) { setUrl(null); setReady(true); } });
     return () => { cancelled = true; };
@@ -35,7 +36,7 @@ function PublicNotebookPhoto({ patrimonio, fallback, className, alt }: { patrimo
 }
 
 type ItemData = {
-  id: string;
+  id?: string;
   patrimonio: string;
   tipo: 'notebook' | 'material';
   modelo?: string;
@@ -43,7 +44,6 @@ type ItemData = {
   secao?: string;
   militar?: string;
   status?: string;
-  foto_url?: string | null;
   codigo_material?: string;
   numero_ficha?: string;
   created_at?: string;
@@ -83,42 +83,51 @@ const statusConfig: Record<
 export default function QuickLookup() {
   const { patrimonio } = useParams<{ patrimonio: string }>();
   const navigate = useNavigate();
+  const { session, loading: authLoading } = useAuth();
   const [item, setItem] = useState<ItemData | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+
     const fetchItem = async () => {
       setLoading(true);
       setNotFound(false);
+
+      // Authenticated users keep the full notebook record through RLS.
+      // Anonymous lookups use only the minimized public RPC below.
+      if (session) {
+        const { data: notebook } = await supabase
+          .from('notebooks')
+          .select('id, patrimonio, modelo, secao, militar, status, created_at, updated_at')
+          .eq('patrimonio', patrimonio!)
+          .maybeSingle();
+
+        if (cancelled) return;
+        if (notebook) {
+          setItem({ ...notebook, tipo: 'notebook' });
+          setLoading(false);
+          return;
+        }
+      }
+
       const { data, error } = await supabase.rpc('lookup_patrimonio', {
         p_patrimonio: patrimonio!,
       });
+      if (cancelled) return;
       if (error || !data) {
         setNotFound(true);
         setLoading(false);
         return;
       }
-      const d = data as any;
-      setItem({
-        id: d.id,
-        patrimonio: d.patrimonio,
-        tipo: d.tipo,
-        modelo: d.modelo,
-        nome: d.nome,
-        secao: d.secao,
-        militar: d.militar,
-        status: d.status,
-        foto_url: d.foto_url,
-        codigo_material: d.codigo_material,
-        numero_ficha: d.numero_ficha,
-        created_at: d.created_at,
-        updated_at: d.updated_at,
-      });
+      setItem(data as ItemData);
       setLoading(false);
     };
-    fetchItem();
-  }, [patrimonio]);
+
+    if (!authLoading) void fetchItem();
+    return () => { cancelled = true; };
+  }, [patrimonio, session, authLoading]);
 
   const baseUrl = window.location.origin;
   const statusInfo = item?.status ? statusConfig[item.status] || statusConfig['Em uso'] : null;
@@ -126,6 +135,7 @@ export default function QuickLookup() {
   const patrimonioDisplay = item?.patrimonio?.startsWith('FC-')
     ? 'FORA DE CARGA'
     : item?.patrimonio;
+  const showPrivateNotebookDetails = Boolean(session && item?.tipo === 'notebook' && item.id);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 text-slate-100 flex items-center justify-center p-3 sm:p-6">
@@ -224,9 +234,13 @@ export default function QuickLookup() {
                 <div className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl bg-slate-950/40 border border-slate-800 p-4">
                   {item.tipo === 'notebook' && (
                     <>
-                      <InfoField label="Modelo" value={item.modelo} />
-                      <InfoField label="Seção" value={item.secao} />
-                      <InfoField label="Militar" value={item.militar} full />
+                      <InfoField label="Modelo" value={item.modelo} full={!showPrivateNotebookDetails} />
+                      {showPrivateNotebookDetails && (
+                        <>
+                          <InfoField label="Seção" value={item.secao} />
+                          <InfoField label="Militar" value={item.militar} full />
+                        </>
+                      )}
                     </>
                   )}
                   {item.tipo === 'material' && (
@@ -236,13 +250,13 @@ export default function QuickLookup() {
                       <InfoField label="Nº Ficha" value={item.numero_ficha} mono />
                     </>
                   )}
-                  {item.created_at && (
+                  {(item.tipo === 'material' || showPrivateNotebookDetails) && item.created_at && (
                     <InfoField
                       label="Cadastrado"
                       value={new Date(item.created_at).toLocaleDateString('pt-BR')}
                     />
                   )}
-                  {item.updated_at && (
+                  {(item.tipo === 'material' || showPrivateNotebookDetails) && item.updated_at && (
                     <InfoField
                       label="Atualizado"
                       value={new Date(item.updated_at).toLocaleDateString('pt-BR')}
@@ -262,7 +276,7 @@ export default function QuickLookup() {
 
                 {/* Actions */}
                 <div className="grid grid-cols-2 gap-2 pt-1">
-                  {item.tipo === 'notebook' && (
+                  {showPrivateNotebookDetails && (
                     <Button
                       size="sm"
                       variant="secondary"
@@ -276,7 +290,7 @@ export default function QuickLookup() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    className={`bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 ${item.tipo !== 'notebook' ? 'col-span-2' : ''}`}
+                    className={`bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 ${!showPrivateNotebookDetails ? 'col-span-2' : ''}`}
                     onClick={() => window.print()}
                   >
                     <Printer className="h-4 w-4 mr-1.5" />

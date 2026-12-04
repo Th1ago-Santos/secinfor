@@ -6,3 +6,10 @@
 
 ## Fora do escopo
 - Não alterar produção, QR público, IA ou Bloco 7E.
+
+# Minimização da consulta pública de patrimônio
+- [ ] Restringir a resposta pública de notebooks a tipo, patrimônio, modelo e status.
+- [ ] Preservar foto, fallback, etiquetas e consulta autenticada; ocultar Histórico de visitantes.
+- [ ] Manter o contrato de materiais e o QR público de Chamados inalterados.
+- [ ] Executar testes locais com dados fictícios e registrar a homologação isolada pendente.
+- [ ] Aguardar regra de negócio explícita para qualquer tratamento de equipamentos restritos.
