@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const migration = readFileSync(
-  new URL("../../drizzle/migrations/0008_minimize_public_notebook_lookup.sql", import.meta.url),
+  "drizzle/migrations/0008_minimize_public_notebook_lookup.sql",
   "utf8",
 );
 
 function responseFields(section: string): string[] {
-  return [...section.matchAll(/'([^']+)'\s*,/g)].map((match) => match[1]);
+  return [...section.matchAll(/^\s*'([^']+)'\s*,/gm)].map((match) => match[1]);
 }
 
 const notebookSection = migration.split("-- Public notebook lookup:")[1].split("-- Material response")[0];

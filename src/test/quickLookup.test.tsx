@@ -142,4 +142,28 @@ describe("QuickLookup", () => {
     expect(screen.queryByRole("button", { name: /Histórico/i })).not.toBeInTheDocument();
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
+
+  it("não habilita detalhes privados quando a leitura autenticada não autoriza o notebook", async () => {
+    mocks.auth.session = { user: { id: "usuario-ficticio-sem-acesso" } };
+    const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null });
+    const eq = vi.fn().mockReturnValue({ maybeSingle });
+    const select = vi.fn().mockReturnValue({ eq });
+    mocks.from.mockReturnValue({ select });
+    mocks.rpc.mockResolvedValue({
+      data: {
+        tipo: "notebook",
+        patrimonio: "TESTE-NB-001",
+        modelo: "Notebook Fictício",
+        status: "Em uso",
+      },
+      error: null,
+    });
+
+    renderLookup();
+
+    expect(await screen.findByText("Notebook Fictício")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Histórico/i })).not.toBeInTheDocument();
+    expect(mocks.from).toHaveBeenCalledWith("notebooks");
+    expect(mocks.rpc).toHaveBeenCalledWith("lookup_patrimonio", { p_patrimonio: "TESTE-NB-001" });
+  });
 });

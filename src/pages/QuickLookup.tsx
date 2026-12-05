@@ -87,6 +87,7 @@ export default function QuickLookup() {
   const [item, setItem] = useState<ItemData | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [privateNotebookUserId, setPrivateNotebookUserId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -94,6 +95,13 @@ export default function QuickLookup() {
     const fetchItem = async () => {
       setLoading(true);
       setNotFound(false);
+      setItem(null);
+      setPrivateNotebookUserId(null);
+      if (!patrimonio) {
+        setNotFound(true);
+        setLoading(false);
+        return;
+      }
 
       // Authenticated users keep the full notebook record through RLS.
       // Anonymous lookups use only the minimized public RPC below.
@@ -101,19 +109,20 @@ export default function QuickLookup() {
         const { data: notebook } = await supabase
           .from('notebooks')
           .select('id, patrimonio, modelo, secao, militar, status, created_at, updated_at')
-          .eq('patrimonio', patrimonio!)
+          .eq('patrimonio', patrimonio)
           .maybeSingle();
 
         if (cancelled) return;
         if (notebook) {
           setItem({ ...notebook, tipo: 'notebook' });
+          setPrivateNotebookUserId(session.user.id);
           setLoading(false);
           return;
         }
       }
 
       const { data, error } = await supabase.rpc('lookup_patrimonio', {
-        p_patrimonio: patrimonio!,
+        p_patrimonio: patrimonio,
       });
       if (cancelled) return;
       if (error || !data) {
@@ -135,7 +144,7 @@ export default function QuickLookup() {
   const patrimonioDisplay = item?.patrimonio?.startsWith('FC-')
     ? 'FORA DE CARGA'
     : item?.patrimonio;
-  const showPrivateNotebookDetails = Boolean(session && item?.tipo === 'notebook' && item.id);
+  const showPrivateNotebookDetails = Boolean(session && session.user.id === privateNotebookUserId && item?.tipo === 'notebook' && item.id);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 text-slate-100 flex items-center justify-center p-3 sm:p-6">
